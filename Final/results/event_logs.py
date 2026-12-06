@@ -67,6 +67,13 @@ def write_satellite_event_log(
             "ideal_v_gcrf_m_s": np.asarray(event["ideal_v_gcrf_m_s"], dtype=float).tolist(),
             "position_error_gcrf_m": np.asarray(event["position_error_gcrf_m"], dtype=float).tolist(),
             "velocity_error_gcrf_m_s": np.asarray(event["velocity_error_gcrf_m_s"], dtype=float).tolist(),
+            "observations": {
+                "position_error_rtn_m": np.asarray(event["observations"]["position_error_rtn_m"]).tolist(),
+                "velocity_error_rtn_m_s": np.asarray(event["observations"]["velocity_error_rtn_m_s"]).tolist(),
+                "box_half_width_rtn_m": np.asarray(event["observations"]["box_half_width_rtn_m"]).tolist(),
+                "time_to_next_event_s": float(event["observations"]["time_to_next_event_s"]),
+                "event_type": event["observations"]["event_type"],
+            },
             "pre_maneuver_state": _state_record(event["pre_maneuver_state"]),
             "post_maneuver_state": _state_record(event["post_maneuver_state"]),
         })

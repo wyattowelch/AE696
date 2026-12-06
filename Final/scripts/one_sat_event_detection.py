@@ -27,7 +27,7 @@ from results.plots import (
     plot_orbital_element_changes,
     plot_trajectories_3d,
 )
-from src.orbit_control import OrbitControlConfig, propagate_with_orbit_control
+from src.DQN.orbit_control import OrbitControlConfig, propagate_with_orbit_control
 from results.event_logs import write_satellite_event_log
 
 
@@ -88,6 +88,7 @@ if force_complexity == 0:
     external_forces.use_spaceweather = False
     external_forces.use_solid_tides = False
     external_forces.use_relativistic_correction = False
+    external_forces.gravity_deg_ord = 0
     
 elif force_complexity == 1:
     external_forces.use_sun_gravity = True
@@ -97,6 +98,7 @@ elif force_complexity == 1:
     external_forces.use_spaceweather = True
     external_forces.use_solid_tides = True
     external_forces.use_relativistic_correction = True
+    external_forces.gravity_deg_ord = 8
 
 elif force_complexity == 2:
     external_forces.use_sun_gravity = True
@@ -106,6 +108,7 @@ elif force_complexity == 2:
     external_forces.use_spaceweather = True
     external_forces.use_solid_tides = True
     external_forces.use_relativistic_correction = True
+    external_forces.gravity_deg_ord = 8
 
 else: 
     raise ValueError("Incorrect force complexity.")

@@ -70,9 +70,14 @@ force-complexity setting is applied to every satellite run.
 - `src/state.py`: conversion from Earth-centered orbital elements to GCRF
   position and velocity.
 - `src/propagator.py`: SatKit propagation and sampled state/element results.
+- `src/DQN/orbit_control.py`: orbital event detection and maneuver control.
+- `src/DQN/orbit_bounding.py`: ideal event states and RTN error calculations.
+- `src/DQN/dqn_control.py`: DQN policy interface.
+- `src/DQN/satellite_environment.py`: satellite environment work in progress.
 - `src/main.py`: single-satellite diagnostic entry point.
 - `scripts/simulation_template.py`: multi-satellite run configuration,
   propagation, CSV writing, and plot switches.
 - `results/plots.py`: plots generated from the per-satellite CSV files.
 
 Generated CSV and PNG files are ignored by Git.
+

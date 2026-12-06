@@ -74,6 +74,7 @@ class ForceConfig:
     use_spaceweather: bool = True
     use_solid_tides: bool = True
     use_relativistic_correction: bool = True
+    gravity_deg_ord: str = 8
 
 external_forces = ForceConfig(
         use_sun_gravity=True, 
@@ -83,6 +84,7 @@ external_forces = ForceConfig(
         use_spaceweather=True,
         use_solid_tides=True,
         use_relativistic_correction=True,
+        gravity_deg_ord=8,
     )
 
 

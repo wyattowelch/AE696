@@ -44,12 +44,12 @@ def _perifocal_to_gcrf(r_j_pf, v_j_pf, omega, inclination, raan):
 
     return r_j_gcrf, v_j_gcrf
 
+# SatelliteEnv.reset will call this once to establish the episode's box centers.
 def find_ideal_events(init, control_config):
     """
     Map each configured orbital event to its ideal GCRF (position, velocity).
 
-    The returned values are ``(r, v)`` NumPy vectors in metres and metres
-    per second, respectively.
+    Out: r, v of the optimal event locations for the orbit
     """
     elements = sk.kepler.from_pv(init.r, init.v, mu=EARTH.mu)
     omega = elements.argp
@@ -85,19 +85,56 @@ def find_ideal_events(init, control_config):
     return ideals
 
 
-def orbit_event_observations(ideals, event_state, box_shape):
+# SatelliteEnv.reset and step will call this when building an event observation.
+# Add coast time and event type, then pass the result to observation_vector.
+def orbit_event_observations(
+        ideals, 
+        event_state, 
+        event_name, 
+        box_shape,
+        run_config,
+        control_config,
+        ):
     """
     Compare the ideal and current event states, and relate it to the box.
 
     In:
-        ideals          Dictionary, pos and vel per event
-        event_state     Current state when event hits using linear interpolation
-        box_shape flt,  Used for 3D bounding box. Currently a simple method.
+        ideals          Dictionary of ideal position and velocity per event
+        event_state     Current state at the event
+        event_name      Key selecting the matching ideal event
+        box_shape       Scalar or three RTN half-widths in kilometres
+        run_config      \
+        control_config  / used for propagate_to_next_event()
 
     Out:
-        delta_r_g       difference from ideal to current position
-        delta_v_g       difference from ideal to current velocity
-
+        Dictionary with position and inertial velocity differences projected
+        onto the ideal event's RTN axes, and box half-widths in metres.
     """
 
-    return
+    ideal_r, ideal_v = ideals[event_name]
+    radial = ideal_r / np.linalg.norm(ideal_r)
+    angular_momentum = np.cross(ideal_r, ideal_v)
+
+    if np.linalg.norm(angular_momentum) == 0:
+        raise ValueError("Cannot define RTN axes for zero angular momentum")
+    
+    normal = angular_momentum / np.linalg.norm(angular_momentum)
+    transverse = np.cross(normal, radial)
+    basis = np.column_stack((radial, transverse, normal))
+    box = np.broadcast_to(np.asarray(box_shape, dtype=float), (3,)).copy()
+    
+    if not np.all(np.isfinite(box)) or np.any(box <= 0):
+        raise ValueError("Box half-widths must be finite and positive")
+
+    # Local import avoids a circular dependency with orbit_control.
+    from .orbit_control import propagate_to_next_event
+    next_event_state, _ = propagate_to_next_event(event_state, run_config, control_config)
+    
+    return {
+        "position_error_rtn_m": basis.T @ (event_state.r - ideal_r),
+        # Inertial velocity difference projected onto RTN, not d(delta_r_RTN)/dt.
+        "velocity_error_rtn_m_s": basis.T @ (event_state.v - ideal_v),
+        "box_half_width_rtn_m": box * 1000.0,
+        "time_to_next_event_s": next_event_state.t - event_state.t,
+        "event_type": event_name,
+    }

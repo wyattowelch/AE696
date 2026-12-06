@@ -11,7 +11,7 @@ import math
 from propagator import propagate
 from scenario import EARTH, RunConfig
 from state import State
-from orbit_bounding import find_ideal_events, orbit_event_observations
+from .orbit_bounding import find_ideal_events, orbit_event_observations
 
 
 logger = logging.getLogger(__name__)
@@ -31,6 +31,7 @@ class OrbitControlConfig:
     events: tuple[str, ...] = ("ascending_node", "descending_node", "apogee", "perigee")
     actions_rtn_m_s: tuple[tuple[float, float, float], ...] = ((0.0, 0.0, 0.0),)
     policy: object | None = None
+    box_shape: float | tuple[float, float, float] = 4.0  # half-widths, km
 
 
 def _event_value(state: State, event_name: str) -> float:
@@ -47,7 +48,11 @@ def _event_value(state: State, event_name: str) -> float:
     raise ValueError(f"Unsupported orbital event: {event_name}")
 
 
-def _crossed_event(left: State, right: State, event_name: str) -> bool:
+def _crossed_event(
+        left: State, 
+        right: State, 
+        event_name: str
+        ) -> bool:
     """
     Check whether a pair of propagated states brackets an orbital event.
     """
@@ -64,12 +69,14 @@ def _crossed_event(left: State, right: State, event_name: str) -> bool:
     return a < 0.0 and b >= 0.0
 
 
-def _interpolate_event(left: State, right: State, event_name: str) -> State:
+def _interpolate_event(
+        left: State, 
+        right: State, 
+        event_name: str
+        ) -> State:
     """
     Linearly interpolate position and velocity to the event surface.
     """
-    # TODO: Replace the scalar linear root estimate with SatKit's dense
-    # interpolant once the propagator exposes it to this event layer.
     a = _event_value(left, event_name)
     b = _event_value(right, event_name)
     fraction = float(np.clip(-a / (b - a), 0.0, 1.0))
@@ -81,12 +88,12 @@ def _interpolate_event(left: State, right: State, event_name: str) -> State:
 
 
 def _refine_event(
-    left: State,
-    right: State,
-    event_name: str,
-    run_config: RunConfig,
-    time_tolerance_s: float = 0.1,
-) -> State:
+        left: State,
+        right: State,
+        event_name: str,
+        run_config: RunConfig,
+        time_tolerance_s: float = 0.1,
+    ) -> State:
     """Refine a sampled event bracket using repeated SatKit propagation."""
     while right.t - left.t > time_tolerance_s:
         midpoint_t = (left.t + right.t) / 2.0
@@ -99,20 +106,52 @@ def _refine_event(
     return _interpolate_event(left, right, event_name)
 
 
-def _policy_action(config: OrbitControlConfig, event_name: str, state: State) -> int:
+# TODO: Extract a propagate_to_next_event operation from this search for
+# SatelliteEnv.reset/step. Return the refined event state and name. Reuse it
+# here to obtain the no-action coast time, while keeping a finite search limit.
+def propagate_to_next_event(
+        state: State, 
+        run_config: RunConfig,
+        control_config: OrbitControlConfig
+        ) -> tuple[State, str]:
     """
-    Ask the configured policy for an action index at an orbital event.
+    Return the next event state and name if the spacecraft coasts.
+
+    Search up to two initial osculating periods; raise if no crossing is found.
+    A small initial advance excludes events coincident with the current one.
     """
-    # TODO: Build and normalize the observation expected by the trained DQN.
-    # Suggested observation: event type, elapsed time, RTN state, and elements.
-    if config.policy is None:
-        return 0
-    event_index = ("ascending_node", "descending_node", "apogee", "perigee").index(event_name)
-    observation = np.concatenate(([state.t], state.r, state.v, [event_index]))
-    action, _state = config.policy.predict(observation, deterministic=True)
-    return int(np.asarray(action).reshape(-1)[0])
+    if not control_config.events:
+        raise ValueError("At least one event is required for a coast prediction")
+    if not np.isfinite(control_config.check_interval_s) or control_config.check_interval_s <= 0:
+        raise ValueError("check_interval_s must be finite and greater than zero")
+    kep = sk.kepler.from_pv(state.r, state.v, mu=EARTH.mu)
+    if not np.isfinite(kep.a) or kep.a <= 0:
+        raise ValueError("Coast prediction requires a bound orbit")
+    period = 2.0 * math.pi * math.sqrt(kep.a**3 / EARTH.mu)
+    horizon = state.t + 2.0 * period
+    # Start after the current event, including any simultaneous event.
+    start = min(state.t + 0.1, horizon)
+    left = propagate(state, start, run_config)[0][-1]
+    while left.t < horizon:
+        end = min(left.t + control_config.check_interval_s, horizon)
+        window, _ = propagate(left, end, run_config)
+        for a, b in zip(window, window[1:]):
+            hits = [
+                (_refine_event(a, b, name, run_config), name)
+                for name in control_config.events 
+                if _crossed_event(a, b, name)
+                ]
+            if hits:
+                event_state, event_name = min(
+                    hits,
+                    key=lambda hit: hit[0].t,
+                )
+                return event_state, event_name 
+        left = window[-1]
+    raise RuntimeError("No enabled event found within two orbital periods")
 
 
+# SatelliteEnv.step will call this after selecting an action and before coasting.
 def _apply_rtn_delta_v(state: State, delta_v_rtn_m_s: tuple[float, float, float]) -> State:
     """
     Apply an impulsive RTN-frame delta-v and return the maneuvered state.
@@ -149,6 +188,9 @@ def propagate_with_orbit_control(
     # Calculate optimal event positions
     ideals = find_ideal_events(initial_state, control_config)
 
+    # TODO: The standalone runner can share the future propagate_to_next_event
+    # with SatelliteEnv. Preserve sampled history and stop at end_time_s even
+    # when no event occurs before that endpoint.
     while current.t < end_time_s:
         window_end = min(current.t + control_config.check_interval_s, end_time_s)
         try:
@@ -191,14 +233,22 @@ def propagate_with_orbit_control(
             states.append(event_state) # append final if none/if times dont line up
 
         # Compare satellite state vs optimal position, compare it to box.
-        orbit_event_observations(
+        observations = orbit_event_observations(
             ideals, 
             event_state, 
-            control_config.box_shape
-            )
+            event_name, 
+            control_config.box_shape,
+            run_config,
+            control_config,
+        )
 
         # Apply Policy Action
-        action_index = _policy_action(control_config, event_name, event_state)
+        from .dqn_control import choose_action
+        action_index = choose_action(
+            observations, 
+            control_config.actions_rtn_m_s, 
+            control_config.policy
+        )
         if not 0 <= action_index < len(control_config.actions_rtn_m_s):
             raise ValueError(f"Policy action {action_index} is outside the configured action list")
         delta_v = control_config.actions_rtn_m_s[action_index]
@@ -214,6 +264,7 @@ def propagate_with_orbit_control(
             "ideal_v_gcrf_m_s": ideal_v.copy(),
             "position_error_gcrf_m": event_state.r - ideal_r,
             "velocity_error_gcrf_m_s": event_state.v - ideal_v,
+            "observations": observations,
             "action_index": action_index,
             "delta_v_rtn_m_s": tuple(delta_v),
             "pre_maneuver_state": event_state,

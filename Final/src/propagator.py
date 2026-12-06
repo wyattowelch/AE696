@@ -22,8 +22,8 @@ def _satkit_settings(config: RunConfig):
     return sk.propsettings(
         # Include Earth harmonics through degree/order 8; the separate force
         # switches below control third-body gravity and space-weather use.
-        gravity_degree=8,       # J8 harmonics (way more than enough)
-        gravity_order=8,
+        gravity_degree=config.forces.gravity_deg_ord,
+        gravity_order=config.forces.gravity_deg_ord,
         use_sun_gravity=config.forces.use_sun_gravity,
         use_moon_gravity=config.forces.use_moon_gravity,
         use_spaceweather=config.forces.use_spaceweather,

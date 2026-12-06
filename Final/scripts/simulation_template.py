@@ -27,7 +27,7 @@ from results.plots import (
     plot_orbital_element_changes,
     plot_trajectories_3d,
 )
-from src.orbit_control import OrbitControlConfig, propagate_with_orbit_control
+from src.DQN.orbit_control import OrbitControlConfig, propagate_with_orbit_control
 from results.event_logs import write_satellite_event_log
 
 
