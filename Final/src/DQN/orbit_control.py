@@ -12,6 +12,7 @@ from propagator import propagate
 from scenario import EARTH, RunConfig
 from state import State
 from .orbit_bounding import find_ideal_events, orbit_event_observations
+from .actions import ACTIONS_RTN_M_S
 
 
 logger = logging.getLogger(__name__)
@@ -29,9 +30,11 @@ class OrbitControlConfig:
     enabled: bool = False
     check_interval_s: float = 900.0
     events: tuple[str, ...] = ("ascending_node", "descending_node", "apogee", "perigee")
-    actions_rtn_m_s: tuple[tuple[float, float, float], ...] = ((0.0, 0.0, 0.0),)
+    actions_rtn_m_s: tuple[tuple[float, float, float], ...] = ACTIONS_RTN_M_S
     policy: object | None = None
     box_shape: float | tuple[float, float, float] = 4.0  # half-widths, km
+    # The DQN environment uses this; the standalone event runner does not.
+    coast_midpoint_enabled: bool = False
 
 
 def _event_value(state: State, event_name: str) -> float:
@@ -234,7 +237,7 @@ def propagate_with_orbit_control(
 
         # Compare satellite state vs optimal position, compare it to box.
         observations = orbit_event_observations(
-            ideals, 
+            initial_state,
             event_state, 
             event_name, 
             control_config.box_shape,

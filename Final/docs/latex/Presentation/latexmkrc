@@ -1,0 +1,4 @@
+# The terminal Beamer theme uses fontspec and requires XeLaTeX.
+$pdf_mode = 5;
+# Do not leave editor builds waiting at an interactive error prompt.
+$xelatex = 'xelatex -interaction=nonstopmode -halt-on-error -file-line-error %O %S';

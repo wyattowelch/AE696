@@ -1,0 +1,532 @@
+% !LW recipe = latexmk (latexmkrc)
+% Build with latexmk; latexmkrc selects XeLaTeX for the terminal theme.
+\documentclass[aspectratio=169,10pt]{beamer}
+\usetheme{terminal}
+
+\terminalfootprefix{AE696}
+\terminalwindow{satellite\_dqn.tex}
+\terminalshell{\$ satellite-dqn}
+
+\title[Satellite DQN]{3-D Satellite Orbit Control\\Using Deep Q-Learning}
+\subtitle{Event-based maneuver decisions, 'orbital box' tracking}
+\author{Wyatt Welch, Jayden Thomas}
+\institute{AE696}
+\date{\today}
+
+\begin{document}
+
+% ---------- Title slide ----------
+\begin{frame}[plain,noframenumbering]
+  \titlepage
+\end{frame}
+
+% Add slide content within each frame as the presentation is developed.
+\section{OBJECTIVE, ENVIRONMENT}
+% ---------- Orbit Control Objective ----------
+\begin{frame}{Orbit Control Objective}
+
+  \begin{columns}[T,onlytextwidth]
+    \begin{tbox}[height=0.55\textheight]{Notes}
+      \begin{itemize}
+            \item Keep a perturbed satellite in a LEO orbit
+            \item Maintain proximity to an ideal orbit (bounding box)
+            \item Exit from the box results in a Failure
+            \item $\Delta V$ minimization as a side-objective
+      \end{itemize}
+
+      \begin{itemize}
+        \item Satellite propagation built through SatKit
+        \item Environment hand-built
+        \item 3-D propagation
+        \item High fidelity pertubations, $J_2$ gravity harmonics
+      \end{itemize}
+    \end{tbox}
+  \end{columns}
+
+\end{frame}
+% ---------- Desired Orbit and Control Constraints ----------
+\begin{frame}{Desired Orbit and Control Constraints}
+
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.47\textwidth}
+      \begin{tbox}[height=0.72\textheight]{Notes}
+        \begin{itemize}
+            \item Orbital elements, satellite variables
+        \end{itemize}
+        $a = 20,000,000$, $e = 0.4$, $i = 45.0$, $\Omega = 60.0$, $\omega =
+        90.0$, $\nu = 0.0$ [m, deg]\\
+        \vspace{\baselineskip}
+        $m = 12.0$, $A = 1.0$, $C_D = 2.2$, $C_R = 1.3$ [$m$, $m^2$]
+        \vspace{\baselineskip}
+        \begin{itemize}
+            \item Enabled pertubations
+        \end{itemize}
+        Sun gravity, moon gravity, drag, SRP, spaceweather, solid tides, RCC, $J_2$
+      \end{tbox}
+    \end{column}
+
+    \begin{column}{0.48\textwidth}
+      \begin{tbox}[width=0.72\textheight,height=0.72\textheight,valign=center]{Orbit and box diagram}
+        \centering
+        \includegraphics[width=\linewidth,height=0.60\textheight,keepaspectratio]{one_sat_event_detection_orbit.png}
+      \end{tbox}
+    \end{column}
+  \end{columns}
+
+\end{frame}
+
+
+
+\section{SIMULATION ENVIRONMENT}
+% ---------- Event-Driven Satellite Environment ----------
+\begin{frame}{Event-Driven Satellite Environment}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.47\textwidth}
+      \begin{tbox}[height=0.72\textheight]{Notes}
+        \begin{itemize}
+
+            \item \texttt{satellite\_environment.py} hosts reset() and step(action)
+            \item step() applies $\Delta V$, propagates, returns observation/reward
+            \item \texttt{dqn\_control.py} runs a remake of Lab 3 for training
+            \item \texttt{train\_satellite\_dqn.py} saves training settings and
+            also writes results logs after training tests for notes.
+        \end{itemize}
+      \end{tbox}
+    \end{column}
+
+    \begin{column}{0.48\textwidth}
+      \begin{tbox}[height=0.72\textheight,valign=center]{Environment flow diagram}
+        \centering
+        \begin{tikzpicture}[
+          flow/.style={draw, thick, align=center, minimum width=3.35cm,
+                       minimum height=0.52cm, font=\scriptsize},
+          arrow/.style={->, thick}
+        ]
+          \node[flow] (reset) at (0, 0) {Reset and coast to first event};
+          \node[flow] (observe) at (0, -0.83) {Observe state; select action};
+          \node[flow] (propagate) at (0, -1.66) {Apply maneuver and propagate};
+          \node[flow] (check) at (0, -2.49) {Check orbital box};
+          \node[flow, minimum width=1.55cm] (next) at (-1.02, -3.35) {Inside};
+          \node[flow, minimum width=1.55cm] (end) at (1.02, -3.35) {Outside: stop};
+          \draw[arrow] (reset) -- (observe);
+          \draw[arrow] (observe) -- (propagate);
+          \draw[arrow] (propagate) -- (check);
+          \draw[arrow] (check.south) -- ++(0,-0.14) -| (next.north);
+          \draw[arrow] (check.south) -- ++(0,-0.14) -| (end.north);
+          \draw[arrow] (next.west) -- ++(-0.42,0) |- (observe.west);
+        \end{tikzpicture}
+      \end{tbox}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ---------- Reference Orbit and Box Checks ----------
+\begin{frame}{Reference Orbit and Box Checks}
+
+    \begin{tbox}[height=0.72\textheight]{Notes}
+        \begin{itemize}
+          \item Closest point on the ideal trajectory is the reference
+          \begin{itemize}
+            \item Changed from initial time-tracking orbit comparison
+            \item Much more consistent to train with less along-track dependance
+          \end{itemize}
+          \item Box bounding is also checked multiple times between events 
+          \item position error is $(\mathbf{x_{real}} - \mathbf{x_{ref}})$ in RTN
+          \item The baseline box has a 4 km half-width on each axis
+          \begin{itemize}
+            \item This has optional tests with smaller box sizes, but current
+            policy is not capable of running far with smaller boxes
+            \item Also, no longer technically a 'box' because of the un-restricted along-track
+          \end{itemize}
+        \end{itemize}
+    \end{tbox}
+\end{frame}
+
+
+
+\section{DQN DESIGN}
+% ---------- Observations and Normalization ----------
+\begin{frame}{Observations and Normalization}
+
+  \begin{tbox}[height=0.72\textheight]{Notes}
+    \begin{itemize}
+      \item 11 inputs to describe the state:
+      \begin{itemize}
+        \item 3 RTN position errors, 3 RTN velocity differences, 
+        \item 3 box half-widths,
+        \item Time to the next decision, and event index
+      \end{itemize}
+      \item RTN position error is scaled by box half-width
+      \begin{itemize}
+        \item Calculated from propagating the sim and finding max
+        \item This normalization scale would not work for other orbits
+      \end{itemize}
+      \item Velocity difference, box size, coast time, and event type are included
+      \begin{itemize}
+        \item 5 different events: 
+        \item ascending node, descending node, apogee, perigee, and coast midpoint
+        \begin{itemize}
+            \item Initially selected for optimal burn directions at each node
+        \end{itemize}
+      \end{itemize}
+    \end{itemize}
+  \end{tbox}
+
+\end{frame}
+% ---------- Maneuver Actions ----------
+\begin{frame}{Maneuver Actions}
+
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.47\textwidth}
+      \begin{tbox}[height=0.72\textheight]{Notes}
+        \begin{itemize}
+          \item Initial actions used 6 movement choices for T, 6 for N, and one 'coast'
+          \begin{itemize}
+            \item Actions were limited to N/S at nodes, E/W at apsis.
+            \item More action choices were added, mesh was removed
+          \end{itemize}
+          \item The current grid combines nine along-track and nine cross-track values
+          \item 81 choices include coasting (No radial actions)
+        \end{itemize}
+      \end{tbox}
+    \end{column}
+
+    \begin{column}{0.48\textwidth}
+      \begin{tbox}[height=0.72\textheight,valign=center]{Maneuver directions}
+        \centering
+        \begin{tikzpicture}[font=\scriptsize, >=stealth]
+          % Each point represents one combination of the T and N choices.
+          \draw[->,thick] (-1.75,0) -- (1.75,0) node[right] {$+T$};
+          \draw[->,thick] (1.75,0) -- (-1.75,0) node[left] {$-T$};
+          \draw[->,thick] (0,-1.15) -- (0,1.15) node[above] {$+N$};
+          \draw[->,thick] (0,1.15) -- (0,-1.15) node[below] {$-N$};
+          \foreach \x in {-1.2,-0.9,-0.6,-0.3,0,0.3,0.6,0.9,1.2} {
+            \foreach \y in {-0.8,-0.6,-0.4,-0.2,0,0.2,0.4,0.6,0.8} {
+              \fill (\x,\y) circle (1.1pt);
+            }
+          }
+          \node[fill=white,inner sep=1pt] at (0,0) {$0$};
+          \node[align=center] at (0,-1.75)
+            {$T$: $0,\ \pm 0.25,\ \pm 0.30,\ \pm 0.50,\ \pm 1.00$};
+          \node[align=center] at (0,-2.18)
+            {$N$: $0,\ \pm 0.50,\ \pm 0.80,\ \pm 1.00,\ \pm 2.00$};
+          \node[align=center] at (0,-2.61)
+            {[m/s] \quad $9 \times 9 = 81$ choices, including coast};
+        \end{tikzpicture}
+      \end{tbox}
+    \end{column}
+  \end{columns}
+
+\end{frame}
+% ---------- Reward and Episode Outcomes ----------
+\begin{frame}{Reward and Episode Outcomes}
+
+  \begin{tbox}[height=0.72\textheight]{Notes}
+    \small
+    \begin{itemize}
+      \item Penalize normalized position error and commanded $\Delta V$
+      \begin{itemize}
+        \item Sum squared normalized RTN errors; subtract $0.01\|\Delta V\|$
+        \item 0.01 modifier because survival was more important than $\Delta V$ for long tests
+      \end{itemize}
+      \item Reward each non-failure decision and penalize box departures
+      \begin{itemize}
+        \item Add $10$ for a non-failure step or subtract $100$ for a violation
+      \end{itemize}
+      \item A time-limit completion receives a bonus
+      \begin{itemize}
+        \item Add $250$ when the episode reaches its time limit without failure 
+        \item (default = 5 days)
+      \end{itemize}
+      \item Review reward and truncation semantics before further tuning
+    \end{itemize}
+    \vfill
+    \centering
+    $r = -\sum_{i\in\{R,T,N\}}(e_i / b_i)^2 - 0.01\|\Delta V\|
+      + 10\,\mathbf{1}_{\mathrm{nonfailure}} - 100\,\mathbf{1}_{\mathrm{failure}}
+      + 250\,\mathbf{1}_{\mathrm{horizon}}$
+  \end{tbox}
+
+\end{frame}
+% ---------- Training and Greedy Evaluation ----------
+\begin{frame}{Training and Greedy Evaluation}
+
+  \begin{tbox}[height=0.72\textheight]{Notes}
+    \begin{itemize}
+      \item 10,000 episodes trained with seed 2026 and midpoint maneuvers
+      \item Epsilon-greedy action selection: $1.0 \rightarrow 0.05$ over 4,000 steps
+      \begin{itemize}
+        \item Replay buffer, Huber loss, and target network used for training
+        \item Greedy test every 25 episodes: no random exploration
+      \end{itemize}
+      \item Best test during training: 3.42 days and 84 decisions
+      \begin{itemize}
+        \item 70.4 m/s $\Delta V$ before an R-axis box violation
+        \item This intermediate policy was not saved separately
+      \end{itemize}
+    \end{itemize}
+  \end{tbox}
+
+\end{frame}
+
+% ---------- Seed 2026 Training Plot ----------
+\begin{frame}{Seed 2026 Training Results}
+  \centering
+  \includegraphics[width=\textwidth,height=0.60\textheight,keepaspectratio]{seed_2026_training_results.png}
+
+  \vspace{0.3em}
+  {\small
+  Saved final policy: 55 decisions, 2.26 days, 49.5 m/s $\Delta V$\\
+  Best evaluation: 84 decisions, 3.42 days, 70.4 m/s $\Delta V$ (unsaved)
+  }
+\end{frame}
+
+
+
+\section{TRAINING DEVELOPMENT}
+
+% ---------- Initial Event Restrictions ----------
+\begin{frame}{Initial Event Restrictions}
+
+  \begin{tbox}[height=0.72\textheight]{Notes}
+    \begin{itemize}
+          \item Short episodes on first test made us look at individual transitions
+          \item It was found that with the initial 13 maneuver choices, the
+          options were not fine enough to survive long
+          \item Along-track burns were limited to apogee and perigee with an action mask for $\Delta V$ efficiency
+          \item Many episodes failed in the first few transitions under perturbations
+          \item A script was made to hand test all combinations of the current action choice for a few decisions
+          \begin{itemize}
+            \item It was shown from here that there were not enough options
+            \item Also shown that the satellite should get a choice ASAP to prepare
+          \end{itemize}
+        \end{itemize}
+  \end{tbox}
+
+\end{frame}
+% ---------- First-Event and Transition Tests ----------
+\begin{frame}{First-Event and Transition Tests}
+
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.47\textwidth}
+      \begin{tbox}[height=0.72\textheight]{Notes}
+        \begin{itemize}
+          \item Moved initial anomaly to 359 degrees to reach perigee first
+          \begin{itemize}
+            \item This was to allow the satellite to choose ASAP
+          \end{itemize}
+          \item Tested a starting disturbance to force action sooner
+          \item More forces were enabled to see where failure occured in the run
+          \item Harmonics beyond $J_2$ are untested
+        \end{itemize}
+      \end{tbox}
+    \end{column}
+
+    \begin{column}{0.48\textwidth}
+      \begin{tbox}[height=0.55\textheight]{Force settings}
+        \centering
+        \includegraphics[width=\linewidth,height=0.45\textheight,keepaspectratio]{first_event_force_settings.png}
+      \end{tbox}
+    \end{column}
+  \end{columns}
+
+\end{frame}
+% ---------- Expanding the Maneuver Set ----------
+\begin{frame}{Expanding the Maneuver Set}
+  \begin{tbox}[height=0.72\textheight]{Notes}
+    \begin{itemize}
+      \item Combined along-track and cross-track burns helped tests
+      pass difficult transitions that they were getting stuck at (decision 8)
+      \item This diminishes fuel efficiency in the model, but greatly improves results
+      \item As a result, disabled the event-direction action mask for EW/NS
+      \item Expanded the available burn magnitudes, then reduced to an 81-action
+      grid, giving the satellite much more control to work with
+    \end{itemize}
+  \end{tbox}
+\end{frame}
+% ---------- Between-Event Maneuver Opportunities ----------
+\begin{frame}{Between-Event Maneuver Opportunities}
+
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.47\textwidth}
+      \begin{tbox}[height=0.72\textheight]{Notes}
+        \begin{itemize}
+          \item Crucially, midpoint maneuvers were added between events, doubling
+          the opportunities to correct
+          \item Longer sampled trajectories allowed for more decisions
+          \item Current DQN adds a midpoint after each orbital event
+          \begin{itemize}
+            \item calculated as 50\% of the time between two events,
+            \item so not a physical 50\%
+          \end{itemize}
+        \end{itemize}
+      \end{tbox}
+    \end{column}
+
+    \begin{column}{0.48\textwidth}
+      \begin{tbox}[height=0.72\textheight,valign=center]{Maneuver opportunity diagram}
+        \centering
+        \includegraphics[width=\linewidth,height=0.60\textheight,keepaspectratio]{maneuver_opportunities.png}
+      \end{tbox}
+    \end{column}
+  \end{columns}
+
+\end{frame}
+
+
+
+\section{RESULTS AND LIMITATIONS}
+% ---------- DQN Training Results ----------
+\begin{frame}{DQN Training Results}
+
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.47\textwidth}
+      \begin{tbox}[height=0.72\textheight]{Notes}
+        \begin{itemize}
+          \item Saved final seed 2026 policy at the 359$^\circ$ starting anomaly:
+          \begin{itemize}
+            \item 55 decisions and 2.26 days
+            \item Commanded $\Delta V$: 49.5 m/s
+            \item Failed to box violation on the R-axis
+            \item Best results from the tested seeds (though most were similar)
+          \end{itemize}
+          \item Policy is highly dependent on the starting anomaly,
+          \item When $\nu = 0^\circ$, the policy only survived 9 decisions.
+        \end{itemize}
+      \end{tbox}
+    \end{column}
+
+    \begin{column}{0.48\textwidth}
+      \begin{tbox}[height=0.72\textheight,valign=center]{Seed 2026 training results}
+        \centering
+        \includegraphics[width=\linewidth,trim=0 0 6in 0,clip]{seed_batch_2026.png}
+      \end{tbox}
+    \end{column}
+  \end{columns}
+
+\end{frame}
+% ---------- Other Seed Training Results ----------
+\begin{frame}{Other Seed Training Results}
+  \centering
+  \scriptsize
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.49\textwidth}
+      \centering
+      \textbf{Seed 7}\\[-1pt]
+      \includegraphics[width=\linewidth,height=0.27\textheight,keepaspectratio,trim=0 0 6in 0,clip]{seed_batch_7.png}\\[-1pt]
+      Last: 1.21 days (30) \quad Top: 2.64 days (66)
+
+      \vspace{2pt}
+      \textbf{Seed 67}\\[-1pt]
+      \includegraphics[width=\linewidth,height=0.27\textheight,keepaspectratio,trim=0 0 6in 0,clip]{seed_batch_67.png}\\[-1pt]
+      Last: 1.98 days (49) \quad Top: 2.36 days (59)
+    \end{column}
+    \begin{column}{0.49\textwidth}
+      \centering
+      \textbf{Seed 42}\\[-1pt]
+      \includegraphics[width=\linewidth,height=0.27\textheight,keepaspectratio,trim=0 0 6in 0,clip]{seed_batch_42.png}\\[-1pt]
+      Last: 1.37 days (35) \quad Top: 2.76 days (68)
+
+      \vspace{2pt}
+      \textbf{Seed 123}\\[-1pt]
+      \includegraphics[width=\linewidth,height=0.27\textheight,keepaspectratio,trim=0 0 6in 0,clip]{seed_batch_123.png}\\[-1pt]
+      Last: 1.34 days (34) \quad Top: 1.77 days (44)
+    \end{column}
+  \end{columns}
+  \vspace{3pt}
+  {\scriptsize Ordered as; (Decisions), Top = best greedy test}
+\end{frame}
+
+% ---------- Initial Anomaly Comparison ----------
+\begin{frame}{Testing Starting Anomalies}
+  \begin{tbox}[height=0.47\textheight]{Saved policy results}
+    \centering
+    \small
+    Survival in days (decisions) for each saved final policy\\[8pt]
+    \begin{tabular}{c|cccccc}
+      Seed & $350^\circ$ & $355^\circ$ & $359^\circ$ & $0^\circ$ & $5^\circ$ & $10^\circ$ \\
+      \hline
+      7    & 0.17 (4) & 0.16 (4)  & 1.21 (30) & 0.15 (2) & 0.15 (2)  & 0.07 (1) \\
+      42   & 0.42 (11)& 1.13 (28) & 1.37 (35) & 0.07 (1) & 0.08 (1)  & 0.15 (2) \\
+      67   & 0.22 (5) & 0.51 (13) & 1.98 (49) & 0.11 (2) & 0.46 (10) & 1.17 (27) \\
+      123  & 0.08 (3) & 0.23 (5)  & 1.34 (34) & 0.07 (1) & 0.08 (1)  & 0.09 (1) \\
+      2026 & 0.29 (6) & 1.74 (44) & 2.26 (55) & 0.39 (9) & 0.78 (18) & 1.41 (34)
+    \end{tabular}\\[10pt]
+  \end{tbox}
+\end{frame}
+
+% ---------- Current Limitations ----------
+\begin{frame}{Current Limitations}
+
+  \begin{tbox}[height=0.72\textheight]{Notes}
+    \begin{itemize}
+          \item Evaluation uses one deterministic starting orbit and disturbance
+          \begin{itemize}
+            \item Testing variations of the starting anomaly gave very different results.
+          \end{itemize}
+          \item Fuel use remains high and performance varies during training
+          \begin{itemize}
+            \item Lack of time to manage the fuel usage
+            \item Primary issue was that we had to remove efficiency mask to survive longer
+          \end{itemize}
+          \item Unable to reach the desired 5-day horizon
+          \begin{itemize}
+            \item Not sure where the limitation is here.
+            \item Possibly a tighter fuel reward, more fine action list,
+            \item More maneuver opportunities, or shortened horizon to get rewarded for longer times
+            \item There were a few decision stoppers through this: 2, 8, 40
+            \begin{itemize}
+                \item Something keeps blocking further horizon development
+            \end{itemize}
+          \end{itemize}
+        \end{itemize}
+  \end{tbox}
+
+\end{frame}
+
+
+
+\section{NEXT STEPS}
+% ---------- Policy Validation ----------
+\begin{frame}{Policy Validation}
+
+  \begin{tbox}[height=0.72\textheight]{Notes}
+    \begin{itemize}
+          \item Train with a range of starting anomalies and small orbit changes
+          \begin{itemize}
+            \item Current policies are highly dependent on the $359^\circ$ start
+            \item Test other disturbances and compare against coasting
+          \end{itemize}
+          \item Track survival, decisions, failure axis, and total $\Delta V$
+          \item Save the best greedy evaluation as well as the final policy
+          \item Recheck promising runs with more samples between decisions
+        \end{itemize}
+  \end{tbox}
+
+\end{frame}
+% ---------- Investigating the Decision Bottleneck ----------
+\begin{frame}{Investigating the Decision Bottleneck}
+
+  \begin{tbox}[height=0.72\textheight]{Notes}
+    \begin{itemize}
+      \item Look closer at what blocks longer runs around decisions 2, 8, and 40
+      \begin{itemize}
+        \item Check the error, velocity, and chosen actions before failure
+      \end{itemize}
+      \item Test a finer action list and more maneuver opportunities
+      \item Try a shorter horizon first, then build toward the 5-day target
+      \item Once survival improves, tune the fuel reward and efficiency restrictions
+      \begin{itemize}
+        \item Compare $\Delta V$ and survival so we don't lose the longer runs
+      \end{itemize}
+    \end{itemize}
+  \end{tbox}
+
+\end{frame}
+
+
+
+% ---------- Questions ----------
+\terminalscreen{\$ questions}{QUESTIONS?}{}
+
+\end{document}

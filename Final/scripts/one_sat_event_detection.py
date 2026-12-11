@@ -28,6 +28,7 @@ from results.plots import (
     plot_trajectories_3d,
 )
 from src.DQN.orbit_control import OrbitControlConfig, propagate_with_orbit_control
+from src.DQN.actions import ACTIONS_RTN_M_S
 from results.event_logs import write_satellite_event_log
 
 
@@ -50,11 +51,7 @@ ORBIT_EVENTS = ("ascending_node", "descending_node", "apogee", "perigee")
 CONTROL_POLICY = None # TBD
 # Policy actions are discrete delta-v choices in the local RTN frame [m/s].
 # Keep a zero-action entry so a policy can choose to coast.
-MANEUVER_ACTIONS_RTN_M_S = (
-    (0.0, 0.0, 0.0),
-    (0.0, 0.01, 0.0),
-    (0.0, -0.01, 0.0),
-)
+MANEUVER_ACTIONS_RTN_M_S = ACTIONS_RTN_M_S
 
 
 BOX_DIFFICULTY = 0
@@ -133,7 +130,7 @@ SATELLITES = [                  # length: 1..N satellites
     {
         "sat_id": "sat_0001", 
         "a_m": 20_000_000.0,    # [m]
-        "e": 0.50,             # [-]
+        "e": 0.40,             # [-]
         "i_deg": 45.0,          # [deg]
         "Omega_deg": 60.0,      # [deg]
         "w_deg": 90.0,          # [deg]

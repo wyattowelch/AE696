@@ -8,4 +8,10 @@ src2/
 __pycache__/
 *.csv
 *.png
+!docs/latex/Presentation/one_sat_event_detection_orbit.png
+!docs/latex/Presentation/seed_42_training_results.png
+!docs/latex/Presentation/maneuver_opportunities.png
+!docs/latex/Presentation/seed_batch_*.png
+!docs/latex/Presentation/five_seed_greedy_return.png
 *.json
+results/multi_seed_tests/
